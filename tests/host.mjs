@@ -14,7 +14,9 @@ import { readFileSync, rmSync } from 'node:fs'
 const { apply, formatBytes, inject, MODES } = await import('../lib/index.js')
 
 const stateFile = path.join(os.homedir(), '.dsh', 'storages', 'clash-verge', 'state.json')
+const statsFile = path.join(path.dirname(stateFile), 'stats.json')
 rmSync(stateFile, { force: true })
+rmSync(statsFile, { force: true })
 
 const logs = []
 const disposers = []
@@ -467,6 +469,7 @@ for (const server of [bridge, upstream, origin, intranet, subscription]) {
 }
 // The test drove the real state file; leaving a dead upstream port in it would poison the next boot.
 rmSync(stateFile, { force: true })
+rmSync(statsFile, { force: true })
 
 console.log(`formatBytes: ${formatBytes(1536)} / ${formatBytes(5 * 1024 * 1024)}`)
 console.log(process.exitCode === 1 ? 'host: FAILED' : 'host: ok')

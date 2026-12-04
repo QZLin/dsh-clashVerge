@@ -93,6 +93,8 @@ DSH 进程 ──fetch/子进程──▶ 127.0.0.1:<临时端口> 本地统计�
 
 所有数字都从字节流本身累加，统计的是**真正搬动的字节**，包含失败重试与被中断的下载。
 
+统计保存在 `~/.dsh/storages/clash-verge/stats.json`，有变化时每 5 秒自动保存，正常退出或卸载插件时补存。重启后继续累计上下行字节、请求数、累计连接数、路由与模式分布、主机明细以及降级和阻断记录；活动连接从 0 开始，折线只保留最近 180 秒的有效数据。清零统计会立即保存，并重新计算统计起始时间。文件损坏时会记录警告并从空统计开始，不影响代理运行；进程被强制终止时，最多可能丢失上次保存后的约 5 秒数据。
+
 ## 性能
 
 本地代理只多一跳，而且是纯粹的 pipe：不解包、不缓冲、不重写报文、不注入头部，上游到达的每个 chunk 直接写给调用方。所以它加的成本是「一条回环 TCP + 一次 HTTP 头解析」，不是「把文件下载一遍再转发一遍」。
@@ -160,7 +162,7 @@ node tests/client.mjs   # bundle 契约；找不到含 react 的 profile 时自�
 node tests/bench.mjs    # 回环性能取样，可选，默认 64 MiB × 3 轮
 ```
 
-`smoke`、`upstream` 与 `bench` 自己起 origin 与上游替身（含一个带自签证书的假 trojan 监听），不联网；`host` 会在 `~/.dsh/storages/clash-verge/` 下写状态文件，跑完自行清理。
+`smoke`、`upstream` 与 `bench` 自己起 origin 与上游替身（含一个带自签证书的假 trojan 监听），不联网；`node --test tests/statistics.mjs` 使用临时目录验证统计保存、重启恢复、清零和损坏文件处理，无需 DSH profile；`host` 会在 `~/.dsh/storages/clash-verge/` 下写配置和统计文件，跑完自行清理。
 
 ## 结构
 
