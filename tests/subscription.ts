@@ -132,9 +132,9 @@ await check('parse: junk answers nothing at all, without throwing', () => {
 /** A one-shot HTTP server that answers the given handler. */
 async function startServer(handler) {
   const server = http.createServer(handler)
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   return {
-    port: server.address().port,
+    port: (server.address() as import("node:net").AddressInfo).port,
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.()
       server.close(() => resolve(undefined))

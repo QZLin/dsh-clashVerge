@@ -10,19 +10,20 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import net from 'node:net'
 
+import { parseUpstream } from '../lib/upstream.js'
 import { createProxyServer, createRecorder, isLoopbackHost, isPrivateHost, parseAuthority } from '../lib/proxy.js'
 
-const listen = (server) => new Promise((resolve, reject) => {
+const listen = (server: import("node:net").Server) => new Promise<number>((resolve, reject) => {
   server.once('error', reject)
   server.listen(0, '127.0.0.1', () => {
     server.removeListener('error', reject)
-    resolve(server.address().port)
+    resolve((server.address() as import("node:net").AddressInfo).port)
   })
 })
 
-const close = (server) => new Promise((resolve) => server.close(() => resolve()))
+const close = (server) => new Promise<void>((resolve) => server.close(() => resolve()))
 
-const readAll = (socket, limit = 64 * 1024) => new Promise((resolve, reject) => {
+const readAll = (socket: net.Socket, limit = 64 * 1024) => new Promise<string>((resolve, reject) => {
   const chunks = []
   let size = 0
   socket.on('data', (chunk) => {
@@ -34,7 +35,7 @@ const readAll = (socket, limit = 64 * 1024) => new Promise((resolve, reject) => 
   socket.once('error', reject)
 })
 
-const readHeadAndBody = (socket) => new Promise((resolve, reject) => {
+const readHeadAndBody = (socket: net.Socket) => new Promise<{ head: string; body: string }>((resolve, reject) => {
   let buffer = ''
   const onData = (chunk) => {
     buffer += chunk.toString('utf8')
@@ -100,7 +101,7 @@ await close(deadServer)
 
 const recorder = createRecorder()
 let routeDecision = () => 'direct'
-let upstreamSpec = { protocol: 'http:', host: '127.0.0.1', port: upstreamPort, url: `http://127.0.0.1:${upstreamPort}` }
+let upstreamSpec = parseUpstream(`http://127.0.0.1:${upstreamPort}`)
 let failures = 0
 
 const proxy = createProxyServer({
@@ -112,7 +113,7 @@ const proxy = createProxyServer({
 })
 const proxyPort = await listen(proxy)
 
-const throughProxy = (options = {}) => new Promise((resolve, reject) => {
+const throughProxy = (options: http.RequestOptions = {}) => new Promise<{ status: number; body: string }>((resolve, reject) => {
   const req = http.request({
     host: '127.0.0.1',
     port: proxyPort,

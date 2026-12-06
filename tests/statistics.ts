@@ -1,4 +1,4 @@
-/** Run: node --test tests/statistics.mjs (temporary storage, no DSH profile required). */
+/** Run: node --test tests/statistics.ts (temporary storage, no DSH profile required). */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import http from 'node:http'
@@ -161,7 +161,7 @@ test('plugin unload, restart, API reset and second restart preserve the expected
     t.after(close)
     return {
       close,
-      async call(action = 'state', token) {
+      async call(action = 'state', token: string = undefined) {
         let payload
         let status
         const req = Readable.from([])
@@ -174,13 +174,13 @@ test('plugin unload, restart, API reset and second restart preserve the expected
     }
   }
   const origin = http.createServer((req, res) => res.end('persisted traffic'))
-  await new Promise(resolve => origin.listen(0, '127.0.0.1', resolve))
+  await new Promise(resolve => origin.listen(0, '127.0.0.1', () => resolve(undefined)))
   t.after(() => new Promise(resolve => origin.close(resolve)))
   const first = await mount()
   const initial = await first.call()
   await new Promise((resolve, reject) => {
     const req = http.get({ host: '127.0.0.1', port: initial.proxy.port, agent: false,
-      path: `http://127.0.0.1:${origin.address().port}/` }, res => {
+      path: `http://127.0.0.1:${(origin.address() as import("node:net").AddressInfo).port}/` }, res => {
       res.resume()
       res.on('end', resolve)
     })

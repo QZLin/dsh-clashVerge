@@ -12,12 +12,13 @@
  * Runs are interleaved (direct, proxy, upstream, repeat) so a machine that slows down halfway
  * through penalises every path equally instead of the last one measured.
  *
- *   node tests/bench.mjs [payloadMiB] [rounds]
+ *   node tests/bench.ts [payloadMiB] [rounds]
  *
  * Loopback only, no external traffic, no third-party code.
  */
 
 import http from 'node:http'
+import { parseUpstream } from '../lib/upstream.js'
 import { createProxyServer, createRecorder } from '../lib/proxy.js'
 
 const SIZE = Math.max(1, Number(process.argv[2] ?? 64)) * 1024 * 1024
@@ -29,10 +30,10 @@ const bulkPayload = Buffer.alloc(SIZE, 0x61)
 const smallPayload = Buffer.alloc(SMALL, 0x62)
 
 /** Bind a server to a random loopback port and resolve with that port. */
-function listen(server) {
+function listen(server: import("node:net").Server): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve(server.address().port))
+    server.listen(0, '127.0.0.1', () => resolve((server.address() as import("node:net").AddressInfo).port))
   })
 }
 
@@ -41,7 +42,7 @@ function listen(server) {
  * @param options - request options handed to `http.request`.
  * @returns bytes received, milliseconds to first byte, milliseconds to completion, CPU milliseconds.
  */
-function transfer(options) {
+function transfer(options: http.RequestOptions): Promise<{ bytes: number; ttfb: number; total: number; cpuMs: number }> {
   return new Promise((resolve, reject) => {
     const started = process.hrtime.bigint()
     const cpuStarted = process.cpuUsage()
@@ -122,7 +123,7 @@ const proxyUpstream = createProxyServer({
   recorder: recorderUpstream,
   route: () => 'upstream',
   mode: () => 'external',
-  upstream: () => ({ host: '127.0.0.1', port: upstreamPort, protocol: 'http:' }),
+  upstream: () => parseUpstream(`http://127.0.0.1:${upstreamPort}`),
 })
 const proxyUpstreamPort = await listen(proxyUpstream)
 
@@ -206,7 +207,7 @@ for (let i = 0; i < ROUNDS; i += 1) {
 }
 
 /** Collapse rounds into one row per path. */
-function collapse(rounds, pick) {
+function collapse(rounds) {
   return paths.map(path => {
     const values = rounds.map(rows => rows.find(row => row.path.label === path.label))
     return {

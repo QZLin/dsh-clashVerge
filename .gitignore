@@ -5,3 +5,4 @@ state.json
 panel-verified.png
 *.out
 *.err
+lib/

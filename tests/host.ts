@@ -2,7 +2,7 @@
  * Host-half integration test: mount the plugin on a stub cordis context and drive it the way the
  * browser panel does — over HTTP, through the local proxy, and through the `egress_mode` tool.
  *
- * Run: node tests/host.mjs
+ * Run: pnpm exec tsx tests/host.ts
  */
 import assert from 'node:assert/strict'
 import http from 'node:http'
@@ -56,7 +56,7 @@ const ctx = {
   },
 }
 
-const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
+const listen = (server: import("node:net").Server) => new Promise<number>((resolve) => server.listen(0, '127.0.0.1', () => resolve((server.address() as import("node:net").AddressInfo).port)))
 
 // The stand-in for Clash: answers absolute-URL requests so a routed request is visible here.
 const upstreamSeen = []
@@ -84,7 +84,7 @@ const intranet = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/plain' })
   res.end('intranet-origin')
 })
-const intranetPort = await new Promise((resolve) => intranet.listen(0, lanIp ?? '127.0.0.1', () => resolve(intranet.address().port)))
+const intranetPort = await new Promise<number>((resolve) => intranet.listen(0, lanIp ?? '127.0.0.1', () => resolve((intranet.address() as import("node:net").AddressInfo).port)))
 
 await apply(ctx)
 assert.equal(route?.kind, 'prefix')
@@ -108,7 +108,7 @@ const bridgePort = await listen(bridge)
 // mutation that does not carry it, so a cross-site page (which cannot read a cross-origin response)
 // can never learn it.
 let apiToken = ''
-const call = (action, body, extraHeaders = {}) => new Promise((resolve, reject) => {
+const call = (action: string, body: unknown = undefined, extraHeaders = {}) => new Promise<{ status: number; payload: any }>((resolve, reject) => {
   const payload = body === undefined ? undefined : JSON.stringify(body)
   const request = http.request({
     host: '127.0.0.1',
@@ -139,7 +139,7 @@ const call = (action, body, extraHeaders = {}) => new Promise((resolve, reject) 
 })
 
 /** A raw CONNECT, so an impossible authority reaches the proxy unchanged. */
-const connectTo = (proxyPort, authority) => new Promise((resolve) => {
+const connectTo = (proxyPort: number, authority: string) => new Promise<string>((resolve) => {
   const socket = net.connect(proxyPort, '127.0.0.1', () => {
     socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`)
   })
@@ -152,7 +152,7 @@ const connectTo = (proxyPort, authority) => new Promise((resolve) => {
 })
 
 /** One request sent to the plugin's own proxy in absolute-URL form. */
-const through = (proxyPort, target) => new Promise((resolve, reject) => {
+const through = (proxyPort: number, target: string) => new Promise<{ status: number; body: string }>((resolve, reject) => {
   const url = new URL(target)
   const request = http.request({
     host: '127.0.0.1',

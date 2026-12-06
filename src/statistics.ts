@@ -1,10 +1,20 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import { HOST_LIMIT } from './proxy.js'
+import { HOST_LIMIT, type createRecorder } from './proxy.js'
+
+export interface StatisticsEvent { count: number; lastAt: number; lastHost: string }
+export interface StatisticsStoreOptions {
+  file: string
+  recorder: ReturnType<typeof createRecorder>
+  fallback: StatisticsEvent
+  blocked: StatisticsEvent
+  warn: (message: string) => void
+  intervalMs?: number
+}
 
 /** Durable statistics, separate from configuration. Writes replace the previous file atomically. */
-export function createStatisticsStore({ file, recorder, fallback, blocked, warn, intervalMs = 5_000 }) {
+export function createStatisticsStore({ file, recorder, fallback, blocked, warn, intervalMs = 5_000 }: StatisticsStoreOptions) {
   let savedRevision = recorder.revision
   let timer
   const validEvent = event => event !== null && typeof event === 'object'

@@ -116,7 +116,7 @@ async function readTarget(read) {
  * @param options - `auth` (user:pass) makes the server demand username/password.
  * @returns the listening port, a close function and the targets it was asked for.
  */
-async function startSocks5(options = {}) {
+async function startSocks5(options: { auth?: string } = {}) {
   const seen = []
   const server = net.createServer(async (socket) => {
     socket.on('error', () => {})
@@ -164,9 +164,9 @@ async function startSocks5(options = {}) {
     }
     void read
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   return {
-    port: server.address().port,
+    port: (server.address() as import("node:net").AddressInfo).port,
     seen,
     close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
   }
@@ -204,9 +204,9 @@ async function startTrojan(password) {
       socket.destroy()
     }
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   return {
-    port: server.address().port,
+    port: (server.address() as import("node:net").AddressInfo).port,
     seen,
     close: () => new Promise((resolve) => server.close(() => resolve(undefined))),
   }
@@ -224,7 +224,7 @@ async function startOrigin(body) {
   })
   // An upgraded socket drops out of the server's connection list, so it has to be tracked and
   // destroyed by hand or `close()` waits on it forever.
-  const upgraded = new Set()
+  const upgraded = new Set<import("node:stream").Duplex>()
   server.on('upgrade', (_req, socket) => {
     upgraded.add(socket)
     socket.on('close', () => upgraded.delete(socket))
@@ -232,9 +232,9 @@ async function startOrigin(body) {
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: echo\r\nConnection: Upgrade\r\n\r\n')
     socket.on('data', chunk => socket.write(chunk))
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   return {
-    port: server.address().port,
+    port: (server.address() as import("node:net").AddressInfo).port,
     close: () => new Promise((resolve) => {
       for (const socket of upgraded) socket.destroy()
       upgraded.clear()
@@ -259,9 +259,9 @@ async function startProxy(upstreamValue) {
     onUpstreamFailure: () => {},
     log: () => {},
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   return {
-    port: server.address().port,
+    port: (server.address() as import("node:net").AddressInfo).port,
     recorder,
     close: () => new Promise((resolve) => {
       server.closeAllConnections?.()
@@ -276,7 +276,7 @@ async function startProxy(upstreamValue) {
  * @param target - the absolute URL.
  * @returns the body.
  */
-function proxyGet(proxyPort, target) {
+function proxyGet(proxyPort: number, target: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const request = http.request({
       host: '127.0.0.1',
@@ -358,7 +358,7 @@ const trojan = await startTrojan('hunter2')
 
 await check('SOCKS5: openTunnel reaches the target and carries bytes both ways', async () => {
   const socket = await openTunnel(parseUpstream(`socks5://127.0.0.1:${socksPlain.port}`), '127.0.0.1', origin.port)
-  const answer = await new Promise((resolve, reject) => {
+  const answer = await new Promise<string>((resolve, reject) => {
     // openTunnel hands back a paused socket: the consumer resumes it, which is what pump() does in
     // production via pipe().
     socket.write(`GET /hi HTTP/1.1\r\nHost: 127.0.0.1:${origin.port}\r\nConnection: close\r\n\r\n`)
@@ -387,7 +387,7 @@ await check('SOCKS5: a rejected password surfaces as a failure, not a hang', asy
 })
 
 await check('SOCKS5: a refused target is reported with the SOCKS5 reason', async () => {
-  const socket = await new Promise((resolve, reject) => {
+  const socket = await new Promise<net.Server>((resolve, reject) => {
     const server = net.createServer((client) => {
       client.on('error', () => {})
       client.once('data', () => {
@@ -401,7 +401,7 @@ await check('SOCKS5: a refused target is reported with the SOCKS5 reason', async
     server.listen(0, '127.0.0.1', () => resolve(server))
     server.on('error', reject)
   })
-  const { port } = socket.address()
+  const { port } = socket.address() as net.AddressInfo
   try {
     await assert.rejects(
       () => openTunnel(parseUpstream(`socks5://127.0.0.1:${port}`), 'example.com', 80),
@@ -416,20 +416,20 @@ await check('SOCKS5: bytes that arrive before the tunnel consumer attaches are k
   // SSH, SMTP and MySQL all speak first. The handshake happens on the same socket the tunnel then
   // uses, so anything the target sends in the gap belongs to the tunnel and must still be there.
   const banner = 'SSH-2.0-dsh-clash-verge-test\r\n'
-  const sockets = new Set()
+  const sockets = new Set<net.Socket>()
   const server = net.createServer((client) => {
     sockets.add(client)
     client.on('error', () => {})
     setTimeout(() => { if (!client.destroyed) client.write(banner) }, 30)
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address()
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
+  const { port } = server.address() as net.AddressInfo
   const socket = await openTunnel(parseUpstream(`socks5://127.0.0.1:${socksPlain.port}`), '127.0.0.1', port)
   try {
     assert.equal(socket.isPaused(), true, 'the tunnel socket comes back paused, so nothing is emitted into the void')
     // A real caller has a promise chain to walk before it attaches; reproduce that gap.
     await new Promise((resolve) => setTimeout(resolve, 120))
-    const first = await new Promise((resolve, reject) => {
+    const first = await new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error('the banner was dropped during the handshake gap')), 600)
       socket.once('data', (chunk) => { clearTimeout(timer); resolve(chunk.toString('utf8')) })
       socket.resume()
@@ -445,7 +445,7 @@ await check('SOCKS5: bytes that arrive before the tunnel consumer attaches are k
 await check('trojan: openTunnel presents the digest and tunnels', async () => {
   const url = `trojan://hunter2@127.0.0.1:${trojan.port}?insecure=1`
   const socket = await openTunnel(parseUpstream(url), '127.0.0.1', origin.port)
-  const answer = await new Promise((resolve, reject) => {
+  const answer = await new Promise<string>((resolve, reject) => {
     socket.write(`GET /hi HTTP/1.1\r\nHost: 127.0.0.1:${origin.port}\r\nConnection: close\r\n\r\n`)
     let text = ''
     socket.on('data', (chunk) => { text += chunk.toString('utf8') })
@@ -472,7 +472,7 @@ await check('proxy: absolute-form HTTP goes through a SOCKS5 upstream', async ()
 })
 
 /** Drive one HTTP upgrade through the proxy and echo a payload over the resulting socket. */
-function upgradeThrough(proxyPort, targetPort) {
+function upgradeThrough(proxyPort: number, targetPort: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = net.connect({ host: '127.0.0.1', port: proxyPort }, () => {
       socket.write(
@@ -514,9 +514,9 @@ await check('proxy: an HTTP upgrade is carried when the hop is direct', async ()
     onUpstreamFailure: () => {},
     log: () => {},
   })
-  await new Promise((resolve) => directProxy.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => directProxy.listen(0, '127.0.0.1', () => resolve(undefined)))
   try {
-    const answer = await upgradeThrough(directProxy.address().port, origin.port)
+    const answer = await upgradeThrough((directProxy.address() as import("node:net").AddressInfo).port, origin.port)
     assert.match(answer, /101/)
     assert.match(answer, /ping-through-the-upgrade/)
   } finally {
@@ -543,7 +543,7 @@ await check('proxy: CONNECT is tunnelled through a SOCKS5 upstream', async () =>
   const before = socksPlain.seen.length
   const proxy = await startProxy(`socks5://127.0.0.1:${socksPlain.port}`)
   try {
-    const answer = await new Promise((resolve, reject) => {
+    const answer = await new Promise<string>((resolve, reject) => {
       const socket = net.connect({ host: '127.0.0.1', port: proxy.port }, () => {
         socket.write(`CONNECT 127.0.0.1:${origin.port} HTTP/1.1\r\nHost: 127.0.0.1:${origin.port}\r\n\r\n`)
       })
@@ -578,10 +578,10 @@ await check('proxy: a dead SOCKS5 upstream fails the request and marks it unreac
     onUpstreamFailure: () => { failed += 1 },
     log: () => {},
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)))
   try {
-    const { port } = server.address()
-    const answer = await new Promise((resolve, reject) => {
+    const { port } = server.address() as net.AddressInfo
+    const answer = await new Promise<string>((resolve, reject) => {
       const socket = net.connect({ host: '127.0.0.1', port }, () => {
         socket.write(`CONNECT 127.0.0.1:${origin.port} HTTP/1.1\r\nHost: x\r\n\r\n`)
       })

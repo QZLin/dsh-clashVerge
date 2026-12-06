@@ -19,6 +19,19 @@ import dns from 'node:dns/promises'
 import net from 'node:net'
 import tls from 'node:tls'
 
+export interface Upstream {
+  protocol: string
+  host: string
+  port: number
+  url: string
+  username?: string
+  password?: string
+  sni?: string
+  insecure: boolean
+  tunnel: 'http' | 'native'
+  remoteDns: boolean
+}
+
 /** Schemes a configured upstream may name. */
 export const UPSTREAM_SCHEMES = ['http:', 'https:', 'socks5:', 'socks5h:', 'trojan:']
 
@@ -62,7 +75,7 @@ function bare(host) {
  * @param value - `host:port`, `http://…`, `https://…`, `socks5://…`, `socks5h://…` or `trojan://password@…`.
  * @returns the descriptor, or undefined when nothing usable is configured.
  */
-export function parseUpstream(value) {
+export function parseUpstream(value: unknown): Upstream | undefined {
   const text = String(value ?? '').trim()
   if (text === '') return undefined
   // A scheme may contain digits (`socks5://`), so `[a-z]+` is wrong: it would see no scheme at all,
@@ -124,8 +137,8 @@ export function parseUpstream(value) {
  * @param timeoutMs - handshake budget.
  * @returns the connected socket.
  */
-function connectTcp(upstream, timeoutMs = HANDSHAKE_TIMEOUT) {
-  return new Promise((resolve, reject) => {
+function connectTcp(upstream: Upstream, timeoutMs = HANDSHAKE_TIMEOUT) {
+  return new Promise<net.Socket>((resolve, reject) => {
     const socket = net.connect({ host: upstream.host, port: upstream.port })
     const fail = (error) => {
       socket.destroy()
@@ -150,7 +163,7 @@ function connectTcp(upstream, timeoutMs = HANDSHAKE_TIMEOUT) {
  * @param socket - the socket being handshaken.
  * @returns `read(n)` and `release()`.
  */
-function createReader(socket) {
+function createReader(socket: net.Socket) {
   let buffered = Buffer.alloc(0)
   let wake
   let failure
@@ -209,7 +222,7 @@ function createReader(socket) {
  * @param address - textual IPv6, with or without a `::` run and a trailing dotted quad.
  * @returns the address bytes.
  */
-function ipv6Bytes(address) {
+function ipv6Bytes(address: string) {
   const text = address.replace(/%.*$/, '')
   const [head, tail] = text.includes('::') ? text.split('::') : [text, undefined]
   const headParts = head === '' ? [] : head.split(':')
@@ -233,7 +246,7 @@ function ipv6Bytes(address) {
  * @param port - target port.
  * @returns CONNECT request bytes: atyp, address, port.
  */
-async function encodeTarget(upstream, host, port) {
+async function encodeTarget(upstream: Pick<Upstream, "remoteDns">, host: string, port: number) {
   const portBytes = Buffer.from([(port >> 8) & 0xff, port & 0xff])
   const family = net.isIP(host)
   if (family === 4) {
@@ -259,7 +272,7 @@ async function encodeTarget(upstream, host, port) {
  * @param host - hostname.
  * @returns atyp byte plus length plus the name.
  */
-function domainForm(host) {
+function domainForm(host: string) {
   const name = Buffer.from(host, 'utf8')
   if (name.length > 255) throw new Error(`host name is too long for a domain-form address: ${host}`)
   return Buffer.concat([Buffer.from([0x03, name.length]), name])
@@ -272,7 +285,7 @@ function domainForm(host) {
  * @param port - target port.
  * @returns a socket carrying bytes to the target.
  */
-async function socks5Connect(upstream, host, port) {
+async function socks5Connect(upstream: Upstream, host: string, port: number) {
   const socket = await connectTcp(upstream)
   const reader = createReader(socket)
   try {
@@ -319,7 +332,7 @@ async function socks5Connect(upstream, host, port) {
  * @param port - target port.
  * @returns the bytes to send before any payload.
  */
-export async function buildTrojanHeader(password, host, port) {
+export async function buildTrojanHeader(password: string, host: string, port: number) {
   const digest = crypto.createHash('sha224').update(password ?? '', 'utf8').digest('hex')
   return Buffer.concat([
     Buffer.from(`${digest}\r\n`, 'latin1'),
@@ -336,8 +349,8 @@ export async function buildTrojanHeader(password, host, port) {
  * @param port - target port.
  * @returns a TLS socket carrying bytes to the target.
  */
-async function trojanConnect(upstream, host, port) {
-  const socket = await new Promise((resolve, reject) => {
+async function trojanConnect(upstream: Upstream, host: string, port: number) {
+  const socket = await new Promise<tls.TLSSocket>((resolve, reject) => {
     const tlsSocket = tls.connect({
       host: upstream.host,
       port: upstream.port,
@@ -370,7 +383,7 @@ async function trojanConnect(upstream, host, port) {
  *   between the handshake and that moment are waiting in the stream, which is the whole point —
  *   SSH, SMTP and MySQL all speak first.
  */
-export async function openTunnel(upstream, host, port) {
+export async function openTunnel(upstream: Upstream, host: string, port: number): Promise<net.Socket> {
   if (upstream.protocol === 'socks5' || upstream.protocol === 'socks5h') {
     return await socks5Connect(upstream, host, port)
   }

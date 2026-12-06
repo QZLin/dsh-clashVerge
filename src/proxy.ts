@@ -18,7 +18,28 @@ import http from 'node:http'
 import net from 'node:net'
 import tls from 'node:tls'
 
-import { openTunnel } from './upstream.js'
+import { openTunnel, type Upstream } from './upstream.js'
+
+export interface Counters { up: number; down: number; req: number }
+export interface Bucket extends Counters { t: number }
+export interface HostCounters extends Counters { host: string; last: number; route: string; mode: string }
+export interface StoredStatistics {
+  startedAt: number
+  totals: Counters
+  connections: { total: number }
+  byMode: Record<string, Counters>
+  byRoute: Record<string, Counters>
+  buckets: Bucket[]
+  hosts: HostCounters[]
+}
+export interface ProxyOptions {
+  recorder: ReturnType<typeof createRecorder>
+  route: (host: string, port: number) => string
+  mode?: () => string
+  upstream?: () => Upstream | undefined
+  onUpstreamFailure?: (reason: string) => void
+  log?: (message: string) => void
+}
 
 /** How many one-second buckets the live chart keeps (three minutes of history). */
 export const BUCKET_LIMIT = 180
@@ -45,7 +66,7 @@ const LOOPBACK_NAMES = new Set(['localhost', 'localhost.localdomain', 'ip6-local
  * @param host - hostname as read from a CONNECT authority, a URL, or a Host header.
  * @returns the lowercased bare host.
  */
-export function normalizeHost(host) {
+export function normalizeHost(host: string) {
   return String(host ?? '')
     .trim()
     .toLowerCase()
@@ -62,7 +83,7 @@ export function normalizeHost(host) {
  * @param host - hostname to test.
  * @returns true for loopback names and loopback literals.
  */
-export function isLoopbackHost(host) {
+export function isLoopbackHost(host: string) {
   const bare = normalizeHost(host)
   if (bare === '' || LOOPBACK_NAMES.has(bare)) return true
   if (bare === '::1' || bare === '::' || bare === '0:0:0:0:0:0:0:1') return true
@@ -94,7 +115,7 @@ function parseIpv4(host) {
  * @param extraSuffixes - deployment-specific intranet suffixes, matched as suffixes.
  * @returns true for private literals, intranet suffixes, and single-label intranet names.
  */
-export function isPrivateHost(host, extraSuffixes = []) {
+export function isPrivateHost(host: string, extraSuffixes: string[] = []) {
   const bare = normalizeHost(host)
   if (bare === '') return true
   if (isLoopbackHost(bare)) return true
@@ -137,7 +158,7 @@ const MAX_PORT = 65_535
  * @param port - target port.
  * @returns true when the pair is a legal socket target.
  */
-export function isValidTarget(host, port) {
+export function isValidTarget(host: string, port: number) {
   return typeof host === 'string' && host !== '' && Number.isInteger(port) && port >= 1 && port <= MAX_PORT
 }
 
@@ -147,7 +168,7 @@ export function isValidTarget(host, port) {
  * @param fallbackPort - port used when the authority names none.
  * @returns the bare host and the numeric port.
  */
-export function parseAuthority(authority, fallbackPort = 443) {
+export function parseAuthority(authority: string, fallbackPort = 443) {
   const raw = String(authority ?? '')
   const bracketed = /^\[([^\]]+)\](?::(\d+))?$/.exec(raw)
   if (bracketed !== null) {
@@ -173,12 +194,12 @@ export function parseAuthority(authority, fallbackPort = 443) {
 export function createRecorder(now = () => Date.now()) {
   let startedAt = now()
   /** @type {{ t: number, up: number, down: number, req: number }[]} */
-  const buckets = []
+  const buckets: Bucket[] = []
   /** @type {Map<string, { host: string, up: number, down: number, req: number, last: number, route: string, mode: string }>} */
-  const hosts = new Map()
+  const hosts = new Map<string, HostCounters>()
   const totals = { up: 0, down: 0, req: 0 }
-  const byMode = new Map()
-  const byRoute = new Map()
+  const byMode = new Map<string, Counters>()
+  const byRoute = new Map<string, Counters>()
   let connections = 0
   let liveConnections = 0
   let revision = 0
@@ -250,7 +271,7 @@ export function createRecorder(now = () => Date.now()) {
     /** Changes to durable counters; reading the report does not dirty the store. */
     get revision() { return revision },
     /** Restore a complete report, validating it before changing any in-memory counters. */
-    restore(data) {
+    restore(data: StoredStatistics) {
       const validGroups = groups => groups !== null && typeof groups === 'object' && !Array.isArray(groups)
         && Object.values(groups).every(validCounters)
       if (data === null || typeof data !== 'object'
@@ -277,7 +298,7 @@ export function createRecorder(now = () => Date.now()) {
         hosts.set(row.host, { ...row })
       }
       const second = Math.floor(now() / 1000)
-      const recent = new Map(data.buckets.filter(row => row.t > second - BUCKET_LIMIT && row.t <= second)
+      const recent = new Map<number, Bucket>(data.buckets.filter(row => row.t > second - BUCKET_LIMIT && row.t <= second)
         .map(row => [row.t, { t: row.t, up: row.up, down: row.down, req: row.req }]))
       buckets.splice(0, buckets.length, ...[...recent.values()].sort((a, b) => a.t - b.t))
       revision += 1
@@ -339,7 +360,7 @@ export function createRecorder(now = () => Date.now()) {
      * @param options - `history` trims the bucket list, `top` trims the host table.
      * @returns a plain JSON snapshot; it carries no live handles.
      */
-    snapshot(options = {}) {
+    snapshot(options: { history?: number; top?: number } = {}) {
       currentBucket()
       const history = Math.min(options.history ?? BUCKET_LIMIT, BUCKET_LIMIT)
       const top = Math.min(options.top ?? 24, HOST_LIMIT)
@@ -418,7 +439,7 @@ function forwardableHeaders(headers, override = {}) {
  * @param upstream - resolved upstream descriptor.
  * @returns the connected socket.
  */
-function connectUpstream(upstream) {
+function connectUpstream(upstream: Upstream) {
   if (upstream.protocol === 'https') {
     // A local hop to Clash's own https listener; the certificate there is generated per install and
     // is not verifiable, and this connection never crosses a network boundary.
@@ -449,7 +470,7 @@ function pump(client, target, onUp, onDown, onError) {
   // Counting rides along on the same chunks `pipe` forwards: the listener sees every chunk once,
   // and backpressure still belongs to `pipe`, so a slow reader slows the sender instead of growing
   // a buffer here. Writing the chunks by hand instead measured about twice the overhead on bulk
-  // transfers (see tests/bench.mjs).
+  // transfers (see tests/bench.ts).
   client.on('data', chunk => onUp(chunk.length))
   target.on('data', chunk => onDown(chunk.length))
   client.pipe(target)
@@ -484,7 +505,7 @@ function refuse(socket, status, detail) {
  * @param options - recorder, route callback, mode reader, upstream reader and a logger.
  * @returns the unlistened `http.Server`.
  */
-export function createProxyServer(options) {
+export function createProxyServer(options: ProxyOptions) {
   const {
     recorder,
     route,
@@ -656,7 +677,7 @@ export function createProxyServer(options) {
   // A WebSocket (or any HTTP upgrade) is not a request: Node emits it separately, and a server with
   // no `upgrade` listener simply drops the socket. Without this block every ws:// connection dies the
   // moment a mode other than `off` installs the policy, which is exactly when a tool needs it.
-  const upgraded = new Set()
+  const upgraded = new Set<import("node:stream").Duplex>()
   const closeServer = server.close.bind(server)
   // A socket that was handed to an `upgrade` handler leaves the server's own connection list, so
   // neither `closeAllConnections()` nor `close()` ever waits on it — a live WebSocket would keep the
@@ -860,13 +881,13 @@ export function createProxyServer(options) {
       ? { host, port, method: req.method, path: `${url.pathname}${url.search}`, headers: forwardableHeaders(req.headers, { host: url.host }) }
       : { host: up.host, port: up.port, method: req.method, path: url.href, headers: forwardableHeaders(req.headers, { host: url.host }) }
 
-    const requestOptions = { ...target, setHost: false }
+    const requestOptions: http.RequestOptions = { ...target, setHost: false }
     if (native) {
       // Overriding `createConnection` on a one-shot agent is the only way to hand Node a socket it
       // did not open itself; its own request writer then does the framing, so this module needs no
       // HTTP parser for the tunnelled case.
       const agent = new http.Agent({ keepAlive: false })
-      agent.createConnection = (_options, callback) => {
+      agent.createConnection = ((_options, callback) => {
         // `openTunnel` hands back a paused socket so that nothing the target says between the
         // handshake and the first consumer is lost. Node's HTTP client attaches its own `data`
         // listener, and attaching one does not resume an explicitly paused stream, so resume here:
@@ -874,8 +895,9 @@ export function createProxyServer(options) {
         openTunnel(up, host, port).then(socket => {
           socket.resume()
           callback(null, socket)
-        }, error => callback(error))
-      }
+        }, error => callback(error, undefined))
+        return undefined
+      }) as typeof agent.createConnection
       requestOptions.agent = agent
     }
 
@@ -916,7 +938,7 @@ export function createProxyServer(options) {
     res.on('close', () => {
       // The one-shot agent exists only to hand Node the tunnelled socket; nothing else holds a
       // reference to it, so it has to be told to let go of its sockets here.
-      if (native) requestOptions.agent.destroy()
+      if (native && requestOptions.agent instanceof http.Agent) requestOptions.agent.destroy()
       done()
     })
   })

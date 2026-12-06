@@ -29,7 +29,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { createProxyServer, createRecorder, isLoopbackHost, isPrivateHost, normalizeHost, parseAuthority } from './proxy.js'
-import { fetchSubscription, parseSubscription } from './subscription.js'
+import { fetchSubscription, parseSubscription, type SubscriptionNode, type SkippedNode } from './subscription.js'
 import { createStatisticsStore } from './statistics.js'
 import { parseUpstream } from './upstream.js'
 
@@ -77,7 +77,18 @@ export const MODES = [
 const MODE_IDS = new Set(MODES.map(mode => mode.id))
 
 /** Defaults for a profile that has never opened the panel. */
-const DEFAULTS = {
+export interface PluginConfig {
+  mode: string
+  upstream: string
+  bypass: string[]
+  intranetSuffixes: string[]
+  globalFailClosed: boolean
+  nodes: SubscriptionNode[]
+  selected: string
+  subscription: { url: string; updatedAt: number; count: number; skipped: SkippedNode[] }
+}
+
+const DEFAULTS: PluginConfig = {
   mode: 'off',
   /** Empty means "detect from Clash Verge's own configuration". */
   upstream: '',
@@ -159,9 +170,11 @@ function detectClash() {
  * @param timeoutMs - how long to wait.
  * @returns latency in milliseconds, or the failure reason.
  */
-async function probeTcp(host, port, timeoutMs = 1500) {
+interface ProbeResult { ok: boolean; ms: number; error?: string }
+
+async function probeTcp(host: string, port: number, timeoutMs = 1500) {
   const started = Date.now()
-  return await new Promise((resolve) => {
+  return await new Promise<ProbeResult>((resolve) => {
     const socket = net.connect({ host, port })
     let settled = false
     const finish = (result) => {
@@ -172,7 +185,7 @@ async function probeTcp(host, port, timeoutMs = 1500) {
     }
     socket.setTimeout(timeoutMs, () => finish({ ok: false, error: 'timeout', ms: timeoutMs }))
     socket.once('connect', () => finish({ ok: true, ms: Date.now() - started }))
-    socket.once('error', error => finish({ ok: false, error: error.code ?? error.message, ms: Date.now() - started }))
+    socket.once('error', error => finish({ ok: false, error: (error as NodeJS.ErrnoException).code ?? error.message, ms: Date.now() - started }))
   })
 }
 
@@ -181,7 +194,7 @@ async function probeTcp(host, port, timeoutMs = 1500) {
  * @param bytes - count of bytes.
  * @returns a short label such as `1.4 MB`.
  */
-export function formatBytes(bytes) {
+export function formatBytes(bytes: number) {
   const value = Number(bytes) || 0
   if (value < 1024) return `${value} B`
   const units = ['KB', 'MB', 'GB', 'TB']
@@ -242,7 +255,7 @@ async function importFromProfile(baseDir, specifier) {
  * @param ctx - the cordis context.
  * @param config - optional row configuration from `cordis.patch.yml`.
  */
-export async function apply(ctx, config = {}) {
+export async function apply(ctx: any, config: Partial<PluginConfig> = {}) {
   const log = (message) => {
     try {
       ctx.logger?.info?.(`[clash-verge] ${message}`)
@@ -287,7 +300,7 @@ export async function apply(ctx, config = {}) {
       ? merged.nodes.filter(node => node !== null && typeof node === 'object' && typeof node.id === 'string' && typeof node.url === 'string')
       : []
     merged.selected = typeof merged.selected === 'string' ? merged.selected : ''
-    const subscription = merged.subscription !== null && typeof merged.subscription === 'object' ? merged.subscription : {}
+    const subscription: Partial<typeof DEFAULTS.subscription> = merged.subscription !== null && typeof merged.subscription === 'object' ? merged.subscription : {}
     merged.subscription = {
       url: typeof subscription.url === 'string' ? subscription.url : '',
       updatedAt: Number(subscription.updatedAt) || 0,
@@ -431,14 +444,14 @@ export async function apply(ctx, config = {}) {
     log: warn,
   })
 
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
     server.listen(0, '127.0.0.1', () => {
       server.removeListener('error', reject)
       resolve()
     })
   })
-  proxyPort = server.address().port
+  proxyPort = (server.address() as net.AddressInfo).port
   log(`local proxy listening on 127.0.0.1:${proxyPort}`)
 
   const probe = async () => {

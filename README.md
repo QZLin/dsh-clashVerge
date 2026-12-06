@@ -22,7 +22,7 @@ DSH 向外发的每一个请求，都从这条链路出去：`web_fetch`、`web_
 - **上游故障不升级成会话事故。** 每 15 秒探活：`external` 不可达时降级直连并记账；`global` 默认**失败关闭**（拒绝发送、记 `blocked`），因为一次悄悄直连正是这个预设要防的泄露。两种行为都可在面板里看到、在配置里改。
 - **不接管系统网络。** 不改系统代理、不开 TUN、不动网卡与防火墙；插件不在了，网络立刻回到启动时的样子，不会留下一个把整机留在断网状态的残留配置。
 - **流式透传，不做中间加工。** 连接直接 pipe，不缓冲、不重写报文、不注入头部，本地代理只负责选路和计数。
-- **零依赖、无构建。** host 半是原生 ESM，客户端半是手写 bundle，改完 `lib/*.js` 直接生效，没有 `npm install`，也没有打包步骤。
+- **运行时零依赖，TypeScript 源码。** 使用 pnpm 安装开发依赖，`pnpm build` 将 `src/*.ts` 编译到 `lib/`；host 输出原生 ESM，客户端保留 DSH 模块加载器的 bundle 格式。
 
 进来的路：左侧栏一个图标、一个模式切换、一张实时报表。
 
@@ -99,7 +99,7 @@ DSH 进程 ──fetch/子进程──▶ 127.0.0.1:<临时端口> 本地统计�
 
 本地代理只多一跳，而且是纯粹的 pipe：不解包、不缓冲、不重写报文、不注入头部，上游到达的每个 chunk 直接写给调用方。所以它加的成本是「一条回环 TCP + 一次 HTTP 头解析」，不是「把文件下载一遍再转发一遍」。
 
-`node tests/bench.mjs` 可复现（本机回环、多轮交错取样、取中位数）：
+`pnpm bench` 可复现（本机回环、多轮交错取样、取中位数）：
 
 | 路径 | 200 次 16 KiB 请求的中位往返 |
 | --- | --- |
@@ -141,12 +141,15 @@ DSH 进程 ──fetch/子进程──▶ 127.0.0.1:<临时端口> 本地统计�
 ## 安装
 
 ```bash
-# 直接装 GitHub 上的仓库
+# 直接装 GitHub 上的仓库（需要 pnpm，prepare 脚本会编译 TypeScript）
 dsh plugin --profile web add github:dawnsss/dsh-clashVerge
 
-# 或者先克隆，再装本地目录（改完 lib/*.js 立刻生效，适合自己动代码）
+# 或者先克隆、安装开发依赖并构建，再装本地目录
 git clone https://github.com/dawnsss/dsh-clashVerge.git
-dsh plugin --profile web add ./dsh-clashVerge
+cd dsh-clashVerge
+pnpm install
+pnpm build
+dsh plugin --profile web add .
 ```
 
 或在 GUI 插件页用「本地目录」安装。装完刷新页面，左侧栏出现「出口模式」。
@@ -154,37 +157,36 @@ dsh plugin --profile web add ./dsh-clashVerge
 ## 测试
 
 ```bash
-node tests/smoke.mjs    # 代理路由、CONNECT 隧道、降级与计数
-node tests/upstream.mjs # 上游协议：SOCKS5（无认证/带认证/被拒）、trojan 摘要头、隧道端到端
-node tests/subscription.mjs # 订阅：Clash 块/行内/单行、base64、URI 列表、拉取重定向与上限
-node tests/host.mjs     # host 半契约：29 项（含鉴权、坏端口、失败关闭、订阅与选节点；需要本机装着 DSH，读它 profile 里的依赖）
-node tests/client.mjs   # bundle 契约；找不到含 react 的 profile 时自动跳过
-node tests/bench.mjs    # 回环性能取样，可选，默认 64 MiB × 3 轮
+pnpm install
+pnpm typecheck         # 检查 TypeScript 源码和测试
+pnpm test              # 构建并运行代理、上游、订阅、统计、host 和客户端测试
+pnpm bench             # 可选：回环性能取样，默认 64 MiB × 3 轮
 ```
 
-`smoke`、`upstream` 与 `bench` 自己起 origin 与上游替身（含一个带自签证书的假 trojan 监听），不联网；`node --test tests/statistics.mjs` 使用临时目录验证统计保存、重启恢复、清零和损坏文件处理，无需 DSH profile；`host` 会在 `~/.dsh/storages/clash-verge/` 下写配置和统计文件，跑完自行清理。
+开发依赖包含 DSH 代理策略包和 React，测试无需安装 DSH profile。代理、上游和订阅测试使用本地替身；统计测试使用临时目录。`host` 会在 `~/.dsh/storages/clash-verge/` 下写配置和统计文件，跑完自行清理。
 
 ## 结构
 
 ```
-lib/index.js   host 半：模式、状态、上游探测、策略安装、HTTP 接口、egress_mode 工具
-lib/proxy.js   本地代理 + 计数器（无第三方依赖）
-lib/upstream.js  上游协议：http/https 的 CONNECT、socks5/socks5h 握手、trojan 摘要头
-lib/subscription.js 订阅：Clash 配置 / base64 / URI 列表解析，以及绕开进程策略的拉取
-lib/client.js  浏览器半：手写 bundle（__ModuleLoader__.load 外壳），侧栏图标 + 面板
+src/index.ts   host 半：模式、状态、上游探测、策略安装、HTTP 接口、egress_mode 工具
+src/proxy.ts   本地代理 + 计数器（无第三方依赖）
+src/upstream.ts  上游协议：http/https 的 CONNECT、socks5/socks5h 握手、trojan 摘要头
+src/subscription.ts 订阅：Clash 配置 / base64 / URI 列表解析，以及绕开进程策略的拉取
+src/statistics.ts 统计持久化
+src/client.ts  浏览器半：手写 bundle（__ModuleLoader__.load 外壳），侧栏图标 + 面板
 cordis.patch.yml  挂载行
-tests/smoke.mjs   代理路由与计数（自起 origin 与上游替身）
-tests/upstream.mjs 上游协议与隧道（假 SOCKS5 / 假 trojan / 端到端）
-tests/subscription.mjs 订阅解析与拉取（本地 server、重定向、上限、代理回退）
-tests/host.mjs    host 半契约：状态、模式、接口、工具、持久化、拆卸
-tests/client.mjs  bundle 契约：模块注册、槽位、图标与首屏渲染
-tests/bench.mjs   回环性能取样（小请求往返 / 批量吞吐 / CPU）
+tests/smoke.ts   代理路由与计数（自起 origin 与上游替身）
+tests/upstream.ts 上游协议与隧道（假 SOCKS5 / 假 trojan / 端到端）
+tests/subscription.ts 订阅解析与拉取（本地 server、重定向、上限、代理回退）
+tests/host.ts    host 半契约：状态、模式、接口、工具、持久化、拆卸
+tests/client.ts  bundle 契约：模块注册、槽位、图标与首屏渲染
+tests/bench.ts   回环性能取样（小请求往返 / 批量吞吐 / CPU）
 ```
 
-Host 半是原生 ESM JS，客户端半是手写 CJS bundle，因此**没有构建步骤**：
+源码位于 `src/`，构建产物位于 `lib/`，包入口保持 `lib/index.js` 和 `lib/client.js`。使用 `pnpm dev` 持续编译，或修改后运行 `pnpm build`：
 
-- 改 `lib/client.js`：DSH 按 mtime/size 轮询 bundle，刷新都不用，面板在页内换新（`browser_*`/浏览器里直接可见）。
-- 改 `lib/index.js` 或 `lib/proxy.js`：host 半只在进程启动时加载，重启 `dsh web` 才生效。
+- 改 `src/client.ts` 并编译后：DSH 按 mtime/size 轮询 bundle，刷新都不用，面板在页内换新（`browser_*`/浏览器里直接可见）。
+- 改 `src/index.ts` 或 `src/proxy.ts` 并编译后：host 半只在进程启动时加载，重启 `dsh web` 才生效。
 
 ## 注意
 
@@ -192,3 +194,6 @@ Host 半是原生 ESM JS，客户端半是手写 CJS bundle，因此**没有构�
 - 不支持的 scheme（`socks4://`、`vmess://` 等）在保存时被 400 拒绝，已经存着的配置不会被覆盖。
 - `external` 模式判定的是**主机名**，不做 DNS 解析后再判定 —— 一个公网域名解析到内网地址时仍会走上游，这是刻意的（否则每次请求都要多一次 DNS）。
 - 需要「连内网也走代理」时用 `global`，并把 `bypass` 留空。
+
+## 特别感谢
+- dawnsss https://github.com/dawnsss/dsh-clashVerge

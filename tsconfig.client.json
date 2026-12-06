@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "Preserve",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "legacy",
+    "declaration": false
+  },
+  "include": [
+    "src/client.ts"
+  ],
+  "exclude": []
+}

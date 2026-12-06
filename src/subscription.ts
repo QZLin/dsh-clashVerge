@@ -221,10 +221,13 @@ function clashProxies(text) {
  * @param text - whatever the URL answered with.
  * @returns `{nodes, skipped, format}`, where a node is `{id, name, type, url}`.
  */
-export function parseSubscription(text) {
+export interface SubscriptionNode { id: string; name: string; type: string; url: string }
+export interface SkippedNode { name: string; reason: string }
+
+export function parseSubscription(text: string) {
   const input = String(text ?? '')
-  const nodes = []
-  const skipped = []
+  const nodes: SubscriptionNode[] = []
+  const skipped: SkippedNode[] = []
 
   const add = (name, url) => {
     if (nodes.length >= MAX_NODES) return false
@@ -299,12 +302,12 @@ export function parseSubscription(text) {
  * @param options - `{timeoutMs, maxBytes, via}` where `via` is `{host, port}` of a local proxy.
  * @returns the body text.
  */
-export async function fetchSubscription(url, options = {}) {
+export async function fetchSubscription(url: string, options: { timeoutMs?: number; maxBytes?: number; via?: { host: string; port: number } } = {}): Promise<string> {
   const timeoutMs = options.timeoutMs ?? 15_000
   const maxBytes = options.maxBytes ?? 4 * 1024 * 1024
   const via = options.via
 
-  const once = (target, proxy) => new Promise((resolve, reject) => {
+  const once = (target: URL, proxy: { host: string; port: number } | undefined) => new Promise<{ redirect?: string; body?: string }>((resolve, reject) => {
     const secure = target.protocol === 'https:'
     const requestOptions = proxy === undefined
       ? {

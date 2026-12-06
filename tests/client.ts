@@ -3,22 +3,22 @@
  * module contract, and render both registered components so a broken element tree fails here
  * instead of in the panel.
  *
- * Run: node tests/client.mjs
+ * Run: pnpm exec tsx tests/client.ts
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 
 /**
- * Locate a React to render with. The bundle ships no copy of its own — it borrows the host's — so
- * the test needs a DSH profile that has one installed. `DSH_PROFILE_DIR` wins; otherwise every
- * profile under `~/.dsh/profiles` is tried in turn.
+ * Locate React in the development dependencies, then fall back to DSH profiles.
+ * The runtime bundle borrows React from the host and ships no copy of its own.
  * @returns a `require` rooted in that profile, or undefined when there is no such profile.
  */
 function resolveProfileRequire() {
-  const candidates = []
+  const candidates = [process.cwd()]
   if (process.env.DSH_PROFILE_DIR) candidates.push(path.resolve(process.env.DSH_PROFILE_DIR))
   try {
     const root = path.join(os.homedir(), '.dsh', 'profiles')
@@ -51,13 +51,13 @@ const React = profileRequire('react')
 const { renderToStaticMarkup } = profileRequire('react-dom/server')
 
 const loaded = []
-globalThis.window = {
+Object.defineProperty(globalThis, "window", { configurable: true, value: {
   __ModuleLoader__: {
     load: (entry) => loaded.push(entry),
   },
-}
+} })
 
-await import('../lib/client.js')
+vm.runInThisContext(fs.readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8'), { filename: 'client.js' })
 
 assert.equal(loaded.length, 1, 'the bundle must register exactly one module')
 const entry = loaded[0]

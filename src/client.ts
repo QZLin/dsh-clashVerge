@@ -6,15 +6,21 @@
  * the host's `/clash-verge/api/state`, which is the process that actually routes and counts.
  *
  * Delivered as a hand-written bundle (the loader contract is the `__ModuleLoader__.load` wrapper and
- * a CommonJS `module.exports`), so the package needs no client build step.
+ * a CommonJS `module.exports`), preserved by the TypeScript compiler.
  *
  * @module dsh-clash-verge/client
  */
 
+interface ModuleLoader {
+  load(entry: { id: string; factory: (require: (specifier: string) => any) => any }): void
+}
+
+interface Window { __ModuleLoader__: ModuleLoader }
+
 window.__ModuleLoader__.load({
   id: 'dsh-clash-verge',
   factory: (require) => {
-    const module = { exports: {} }
+    const module: { exports: { name?: string; inject?: string[]; apply?: (ctx: any) => void } } = { exports: {} }
     const exports = module.exports
 
     const React = require('react')
